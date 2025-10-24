@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>eBite: QDP vs Phong1999 — Football Frenzy</title>
+<style>
+  html,body{height:100%;margin:0;background:#071028;color:#e6eef8;font-family:monospace}
+  .wrap{display:flex;flex-direction:column;height:100%}
+  header{padding:12px 18px;background:linear-gradient(90deg,#042645,#03314a);display:flex;align-items:center;gap:12px}
+  h1{font-size:18px;margin:0}
+  #game{flex:1;display:flex;align-items:center;justify-content:center}
+  canvas{width:100%;max-width:1200px;height:calc(100vh - 160px);background:#2aa198;border:6px solid #062;box-shadow:0 8px 30px rgba(0,0,0,0.6);image-rendering:pixelated}
+  .controls{padding:10px 18px;display:flex;gap:8px;align-items:center}
+  button{background:#ffd166;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:700}
+  small{opacity:0.8}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>eBite — QDP vs Phong1999: Football Frenzy</h1>
+    <small>200 players (100 vs 100) — tự động đá, có tính điểm, Start/Pause/Reset.</small>
+  </header>
+  <div id="game">
+    <canvas id="c" width="1100" height="640"></canvas>
+  </div>
+  <div class="controls">
+    <button id="start">Bắt đầu</button>
+    <button id="pause">Tạm dừng</button>
+    <button id="reset">Đặt lại</button>
+    <small id="status">Sẵn sàng</small>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c'); const ctx = canvas.getContext('2d'); ctx.imageSmoothingEnabled=false;
+const W = canvas.width, H = canvas.height;
+
+// Field
+const field = {left:80,right:W-80,top:80,bottom:H-80,goalSize:140};
+
+// Teams
+const TEAM_A = {id:'QDP', color:'#ffd166'}; // Quach Duy Phan
+const TEAM_B = {id:'P1999', color:'#06d6a0'}; // Phong1999
+
+// Players
+const players = [];
+const perTeam = 100; // 100 each
+function spawnPlayers(){ players.length=0;
+  for(let i=0;i<perTeam;i++){
+    // team A left half
+    players.push(makePlayer(TEAM_A, rand(field.left+20, (field.left+field.right)/2 - 40), rand(field.top+20, field.bottom-20)));
+  }
+  for(let i=0;i<perTeam;i++){
+    // team B right half
+    players.push(makePlayer(TEAM_B, rand((field.left+field.right)/2 + 40, field.right-20), rand(field.top+20, field.bottom-20)));
+  }
+}
+function makePlayer(team,x,y){ return {
+  team:team, x:x, y:y, vx:0, vy:0, size:8, speed: rand(0.6,1.4), stamina:100, hasBall:false, id: team.id + '-' + Math.floor(Math.random()*100000)
+}; }
+
+// Ball
+const ball = {x: W/2, y: H/2, vx:0, vy:0, r:6};
+
+// Score
+let scoreA=0, scoreB=0;
+
+// Game state
+let running=false, paused=false;
+
+// Utils
+function rand(a,b){return Math.random()*(b-a)+a}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+
+// Simple AI: move toward ball, try to kick when close, avoid overcrowding
+function step(){ if(!running||paused) return;
+  // players
+  for(let p of players){
+    if(Math.random()<0.001) p.speed = clamp(p.speed + rand(-0.2,0.2),0.4,2.0);
+    // compute vector to ball
+    const dx = ball.x - p.x, dy = ball.y - p.y; const d = Math.hypot(dx,dy)||1;
+    // desire: approach ball if not teammate has it nearby
+    let desire = 1.0;
+    // basic positioning: defenders/attackers randomize slightly by team side
+    const targetx = (p.team===TEAM_A)? clamp(ball.x - rand(-40,80), field.left+10, (field.left+field.right)/2 - 10) : clamp(ball.x + rand(-80,40), (field.left+field.right)/2+10, field.right-10);
+    const tx = targetx, ty = ball.y + rand(-40,40);
+    let ax = (tx - p.x) * 0.02; let ay = (ty - p.y) * 0.02;
+    // avoid collisions
+    for(let o of players){ if(o===p) continue; const dd = (p.x-o.x)*(p.x-o.x)+(p.y-o.y)*(p.y-o.y); if(dd<900){ ax += (p.x-o.x)*0.008; ay += (p.y-o.y)*0.008; } }
+    p.vx += ax*p.speed; p.vy += ay*p.speed;
+    // clamp speed
+    const sp = Math.hypot(p.vx,p.vy) || 1; const maxSp = p.speed*1.6; if(sp>maxSp){ p.vx = p.vx/sp*maxSp; p.vy = p.vy/sp*maxSp; }
+    p.x += p.vx; p.y += p.vy;
+    // keep inside field
+    p.x = clamp(p.x, field.left+6, field.right-6); p.y = clamp(p.y, field.top+6, field.bottom-6);
+
+    // interaction with ball
+    const distBall = Math.hypot(p.x - ball.x, p.y - ball.y);
+    if(distBall < p.size + ball.r + 2){
+      // kick the ball toward opponent goal with some randomness
+      const goalX = (p.team===TEAM_A)? field.right + 20 : field.left - 20;
+      const dirx = goalX - ball.x; const diry = (H/2 - ball.y) + rand(-60,60);
+      const L = Math.hypot(dirx,diry)||1;
+      ball.vx = (dirx/L) * (4 + Math.random()*2);
+      ball.vy = (diry/L) * (2 + Math.random()*1.4);
+      // slight recoil
+      p.vx *= -0.2; p.vy *= -0.2;
+      // voice
+      try{ const s = new SpeechSynthesisUtterance('GOOO!'); s.lang='en-US'; s.rate=1.2; speechSynthesis.speak(s);}catch(e){}
+    }
+  }
+
+  // update ball
+  ball.x += ball.vx; ball.y += ball.vy;
+  ball.vx *= 0.992; ball.vy *= 0.992; // friction
+  // bounce off field edges
+  if(ball.y < field.top + ball.r){ ball.y = field.top + ball.r; ball.vy *= -0.6 }
+  if(ball.y > field.bottom - ball.r){ ball.y = field.bottom - ball.r; ball.vy *= -0.6 }
+
+  // goal detection (if ball crosses left/right and within goal vertical)
+  if(ball.x < field.left - 8 && ball.y > H/2 - field.goalSize/2 && ball.y < H/2 + field.goalSize/2){ // goal for team B
+    scoreB++; onGoal(TEAM_B);
+  }
+  if(ball.x > field.right + 8 && ball.y > H/2 - field.goalSize/2 && ball.y < H/2 + field.goalSize/2){ // goal for team A
+    scoreA++; onGoal(TEAM_A);
+  }
+
+  // reset ball slowly if out
+  if(ball.x < field.left - 60 || ball.x > field.right + 60){ resetBall(); }
+}
+
+function onGoal(team){
+  running = false; document.getElementById('status').textContent = `Goal cho ${team.id}!`; // announce
+  try{ const s = new SpeechSynthesisUtterance('Goal!'); s.lang='en-US'; speechSynthesis.speak(s);}catch(e){}
+  // pause then reset ball and resume shortly
+  setTimeout(()=>{ resetBall(); running=true; document.getElementById('status').textContent = 'Đang chiến đấu...'; }, 1200);
+}
+
+function resetBall(){ ball.x = W/2; ball.y = H/2; ball.vx = rand(-1,1); ball.vy = rand(-0.5,0.5); }
+
+// drawing
+function drawField(){
+  // green
+  ctx.fillStyle = '#3aa36b'; ctx.fillRect(0,0,W,H);
+  // field rect
+  ctx.fillStyle = '#2a8b53'; ctx.fillRect(field.left, field.top, field.right-field.left, field.bottom-field.top);
+  // midline
+  ctx.strokeStyle = '#e8f6ef'; ctx.lineWidth=2; ctx.strokeRect(field.left, field.top, field.right-field.left, field.bottom-field.top);
+  ctx.beginPath(); ctx.moveTo((field.left+field.right)/2, field.top); ctx.lineTo((field.left+field.right)/2, field.bottom); ctx.stroke();
+  // center circle
+  ctx.beginPath(); ctx.arc(W/2, H/2, 60,0,Math.PI*2); ctx.stroke();
+  // goals
+  ctx.fillStyle = '#fff'; ctx.fillRect(field.left-6, H/2 - field.goalSize/2, 6, field.goalSize);
+  ctx.fillRect(field.right, H/2 - field.goalSize/2, 6, field.goalSize);
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  drawField();
+  // ball
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r,0,Math.PI*2); ctx.fill();
+  // players
+  for(let p of players){
+    drawPlayer(p);
+  }
+  // HUD
+  ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.fillRect(8,8,260,32);
+  ctx.fillStyle='#fff'; ctx.font='14px monospace'; ctx.fillText(`QDP ${scoreA}  -  ${scoreB} Phong1999    Players: ${players.length}`, 14, 28);
+}
+
+function drawPlayer(p){
+  const s = p.size; const x = p.x - s/2, y = p.y - s/2;
+  // shadow
+  ctx.fillStyle = '#00000044'; ctx.fillRect(x+1,y+1,s+2,s+2);
+  ctx.fillStyle = p.team.color; ctx.fillRect(x,y,s,s);
+  ctx.fillStyle = '#111'; // eyes
+  ctx.fillRect(p.x - 2, p.y - 2, 1,1); ctx.fillRect(p.x + 1, p.y -2, 1,1);
+}
+
+// main loop
+let last = performance.now(); function loop(t){ const dt = t-last; last = t; for(let i=0;i<2;i++) step(); draw(); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+
+// controls
+spawnPlayers(); resetBall();
+document.getElementById('start').addEventListener('click', ()=>{ running=true; paused=false; document.getElementById('status').textContent='Đang chiến đấu...'; });
+document.getElementById('pause').addEventListener('click', ()=>{ paused = !paused; document.getElementById('status').textContent = paused? 'Tạm dừng' : (running? 'Đang chiến đấu...' : 'Sẵn sàng'); });
+document.getElementById('reset').addEventListener('click', ()=>{ scoreA=0; scoreB=0; spawnPlayers(); resetBall(); running=false; paused=false; document.getElementById('status').textContent='Sẵn sàng'; });
+
+// click canvas to kick ball toward pointer
+canvas.addEventListener('click', (e)=>{ const rect = canvas.getBoundingClientRect(); const mx=(e.clientX-rect.left)*(canvas.width/rect.width); const my=(e.clientY-rect.top)*(canvas.height/rect.height); const dirx = mx - ball.x; const diry = my - ball.y; const L = Math.hypot(dirx,diry)||1; ball.vx = dirx/L * 6; ball.vy = diry/L * 4; try{ const s=new SpeechSynthesisUtterance('Kick!'); speechSynthesis.speak(s);}catch(e){} });
+
+</script>
+</body>
+</html>
